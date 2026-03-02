@@ -18,7 +18,9 @@ import {
   Copy,
   Check,
   ExternalLink,
-  Globe
+  Globe,
+  Image as ImageIcon,
+  X
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { GoogleGenAI } from "@google/genai";
@@ -29,8 +31,9 @@ interface Message {
   text: string;
   sender: 'ai' | 'user';
   timestamp: string;
-  type?: 'text' | 'code' | 'math' | 'joke' | 'status';
+  type?: 'text' | 'code' | 'math' | 'joke' | 'status' | 'image';
   html?: string;
+  image?: string;
   groundingLinks?: { uri: string; title: string }[];
 }
 
@@ -39,6 +42,8 @@ interface UserData {
   username: string;
   email: string;
   loginTime: string;
+  imageGenCount: number;
+  imageAnalysisCount: number;
 }
 
 // --- Constants & Data ---
@@ -122,8 +127,11 @@ export default function App() {
   const [aiName, setAiName] = useState('Smart AI');
   const [language, setLanguage] = useState('en');
   const [showSettings, setShowSettings] = useState(false);
+  const [selectedImage, setSelectedImage] = useState<string | null>(null);
+  const [selectedImageMime, setSelectedImageMime] = useState<string | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   // --- Initialization ---
   useEffect(() => {
@@ -182,11 +190,25 @@ export default function App() {
         setAuthError('Email already registered!');
         return;
       }
-      const newUser = { id: 'user_' + Date.now(), username, email, password };
+      const newUser = { 
+        id: 'user_' + Date.now(), 
+        username, 
+        email, 
+        password,
+        imageGenCount: 0,
+        imageAnalysisCount: 0
+      };
       users.push(newUser);
       localStorage.setItem('users', JSON.stringify(users));
       
-      const sessionData = { userId: newUser.id, username, email, loginTime: new Date().toISOString() };
+      const sessionData = { 
+        userId: newUser.id, 
+        username, 
+        email, 
+        loginTime: new Date().toISOString(),
+        imageGenCount: 0,
+        imageAnalysisCount: 0
+      };
       setCurrentUser(sessionData);
       sessionStorage.setItem('currentUser', JSON.stringify(sessionData));
       if (rememberMe) localStorage.setItem('rememberedUser', JSON.stringify(sessionData));
@@ -197,7 +219,14 @@ export default function App() {
         setAuthError('Invalid email or password!');
         return;
       }
-      const sessionData = { userId: user.id, username: user.username, email, loginTime: new Date().toISOString() };
+      const sessionData = { 
+        userId: user.id, 
+        username: user.username, 
+        email, 
+        loginTime: new Date().toISOString(),
+        imageGenCount: user.imageGenCount || 0,
+        imageAnalysisCount: user.imageAnalysisCount || 0
+      };
       setCurrentUser(sessionData);
       sessionStorage.setItem('currentUser', JSON.stringify(sessionData));
       if (rememberMe) localStorage.setItem('rememberedUser', JSON.stringify(sessionData));
@@ -210,6 +239,37 @@ export default function App() {
     localStorage.removeItem('rememberedUser');
     setIsAuth(false);
     setCurrentUser(null);
+  };
+
+  const updateUserInStorage = (updatedUser: UserData) => {
+    const users = JSON.parse(localStorage.getItem('users') || '[]');
+    const userIdx = users.findIndex((u: any) => u.email === updatedUser.email);
+    if (userIdx !== -1) {
+      users[userIdx] = { ...users[userIdx], ...updatedUser };
+      localStorage.setItem('users', JSON.stringify(users));
+    }
+    sessionStorage.setItem('currentUser', JSON.stringify(updatedUser));
+    if (localStorage.getItem('rememberedUser')) {
+      localStorage.setItem('rememberedUser', JSON.stringify(updatedUser));
+    }
+  };
+
+  const handleImageSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        setSelectedImage(reader.result as string);
+        setSelectedImageMime(file.type);
+      };
+      reader.readAsDataURL(file);
+    }
+  };
+
+  const clearSelectedImage = () => {
+    setSelectedImage(null);
+    setSelectedImageMime(null);
+    if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
   // --- AI Logic ---
@@ -261,21 +321,62 @@ export default function App() {
   };
 
   const sendMessage = async () => {
-    if (!inputValue.trim()) return;
+    if (!inputValue.trim() && !selectedImage) return;
 
     const userMsg: Message = {
       id: Date.now().toString(),
       sender: 'user',
       text: inputValue,
+      image: selectedImage || undefined,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      type: 'text'
+      type: selectedImage ? 'image' : 'text'
     };
 
     setMessages(prev => [...prev, userMsg]);
+    const currentInput = inputValue;
+    const currentImage = selectedImage;
+    const currentMime = selectedImageMime;
+    
     setInputValue('');
+    clearSelectedImage();
     setIsTyping(true);
 
-    const statuses = ["Thinking...", "Searching Google...", "Analyzing Results...", "Generating..."];
+    const isImageGen = currentInput.toLowerCase().includes('generate image') || 
+                      currentInput.toLowerCase().includes('create image') ||
+                      currentInput.toLowerCase().includes('tasveer banao') ||
+                      currentInput.toLowerCase().includes('image banao');
+
+    // Check limits
+    if (isImageGen && currentUser && currentUser.imageGenCount >= 3) {
+      setIsTyping(false);
+      const limitMsg: Message = {
+        id: Date.now().toString(),
+        sender: 'ai',
+        text: "You have reached your limit of 3 image generations per account.",
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        type: 'text'
+      };
+      setMessages(prev => [...prev, limitMsg]);
+      return;
+    }
+
+    if (currentImage && currentUser && currentUser.imageAnalysisCount >= 3) {
+      setIsTyping(false);
+      const limitMsg: Message = {
+        id: Date.now().toString(),
+        sender: 'ai',
+        text: "You have reached your limit of 3 image analysis requests per account.",
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        type: 'text'
+      };
+      setMessages(prev => [...prev, limitMsg]);
+      return;
+    }
+
+    const statuses = isImageGen 
+      ? ["Imagining...", "Painting...", "Finalizing Art...", "Generating..."]
+      : ["Thinking...", "Searching Google...", "Analyzing Results...", "Generating..."];
+    
     let sIdx = 0;
     const statusInterval = setInterval(() => {
       setTypingStatus(statuses[sIdx % statuses.length]);
@@ -284,57 +385,124 @@ export default function App() {
 
     try {
       const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || '' });
-      const response = await ai.models.generateContent({
-        model: "gemini-3-flash-preview",
-        contents: userMsg.text,
-        config: {
-          systemInstruction: `You are a helpful and intelligent AI Assistant named ${aiName}. 
-          You have access to Google Search to provide accurate and up-to-date information. 
-          Respond in the language the user is using (${language}). 
-          If the user asks for code, provide it clearly. 
-          IMPORTANT: Do NOT include any URLs or links (like YouTube, websites, etc.) in your response. 
-          Provide the information directly without citing sources with links.`,
-          tools: [{ googleSearch: {} }],
-        },
-      });
+      let aiMsg: Message;
+
+      if (isImageGen) {
+        // Image Generation
+        const response = await ai.models.generateContent({
+          model: 'gemini-2.5-flash-image',
+          contents: [{ text: currentInput }],
+          config: {
+            imageConfig: {
+              aspectRatio: "1:1",
+            },
+          },
+        });
+
+        let generatedImage = '';
+        for (const part of response.candidates[0].content.parts) {
+          if (part.inlineData) {
+            generatedImage = `data:image/png;base64,${part.inlineData.data}`;
+            break;
+          }
+        }
+
+        aiMsg = {
+          id: (Date.now() + 1).toString(),
+          sender: 'ai',
+          text: "Here is the image I generated for you:",
+          image: generatedImage,
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          type: 'image'
+        };
+
+        // Update count
+        if (currentUser) {
+          const updatedUser = { ...currentUser, imageGenCount: currentUser.imageGenCount + 1 };
+          setCurrentUser(updatedUser);
+          updateUserInStorage(updatedUser);
+        }
+      } else if (currentImage && currentMime) {
+        // Image Analysis
+        const base64Data = currentImage.split(',')[1];
+        const response = await ai.models.generateContent({
+          model: "gemini-3-flash-preview",
+          contents: [
+            {
+              parts: [
+                { inlineData: { data: base64Data, mimeType: currentMime } },
+                { text: currentInput.trim() || "Please describe what is happening in this image in detail." }
+              ]
+            }
+          ],
+          config: {
+            systemInstruction: `You are a helpful and intelligent AI Assistant named ${aiName}. 
+            You were created by Abdullatif Malkani from Pakistan.
+            You are a highly advanced AI capable of vision, search, and coding.
+            You can see and analyze images in great detail. 
+            You are multi-lingual and can understand and respond in any language requested (English, Urdu, Hindi, etc.).
+            Respond in the language the user is using (${language}). 
+            IMPORTANT: Do NOT include any URLs or links in your response.`,
+          }
+        });
+
+        aiMsg = {
+          id: (Date.now() + 1).toString(),
+          sender: 'ai',
+          text: response.text || "I've analyzed the image but couldn't generate a description. Please try again.",
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          type: 'text'
+        };
+
+        // Update count
+        if (currentUser) {
+          const updatedUser = { ...currentUser, imageAnalysisCount: currentUser.imageAnalysisCount + 1 };
+          setCurrentUser(updatedUser);
+          updateUserInStorage(updatedUser);
+        }
+      } else {
+        // Standard Text/Search
+        const response = await ai.models.generateContent({
+          model: "gemini-3-flash-preview",
+          contents: currentInput,
+          config: {
+            systemInstruction: `You are a helpful and intelligent AI Assistant named ${aiName}. 
+            You were created by Abdullatif Malkani from Pakistan.
+            You are a highly advanced AI capable of vision, search, and coding.
+            You have access to Google Search to provide accurate and up-to-date information. 
+            You are multi-lingual and can understand and respond in any language requested (English, Urdu, Hindi, etc.).
+            Respond in the language the user is using (${language}). 
+            If the user asks for code, provide it clearly. 
+            IMPORTANT: Do NOT include any URLs or links (like YouTube, websites, etc.) in your response. 
+            Provide the information directly without citing sources with links.`,
+            tools: [{ googleSearch: {} }],
+          },
+        });
+
+        const text = response.text || "I'm sorry, I couldn't generate a response.";
+        
+        let type: 'text' | 'code' = 'text';
+        let html = '';
+        if (text.includes('```')) {
+          type = 'code';
+          const codeMatch = text.match(/```(?:\w+)?\n([\s\S]*?)```/);
+          if (codeMatch) {
+            html = codeMatch[1];
+          }
+        }
+
+        aiMsg = {
+          id: (Date.now() + 1).toString(),
+          sender: 'ai',
+          text: text.replace(/```[\s\S]*?```/g, '').trim() || (type === 'code' ? "Here is the code you requested:" : text),
+          html: html,
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          type: type
+        };
+      }
 
       clearInterval(statusInterval);
       setIsTyping(false);
-
-      const text = response.text || "I'm sorry, I couldn't generate a response.";
-      
-      // Extract grounding links
-      const groundingLinks: { uri: string; title: string }[] = [];
-      const chunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks;
-      if (chunks) {
-        chunks.forEach((chunk: any) => {
-          if (chunk.web) {
-            groundingLinks.push({ uri: chunk.web.uri, title: chunk.web.title });
-          }
-        });
-      }
-
-      // Detect if response contains code
-      let type: 'text' | 'code' = 'text';
-      let html = '';
-      if (text.includes('```')) {
-        type = 'code';
-        // Simple extraction for demo purposes
-        const codeMatch = text.match(/```(?:\w+)?\n([\s\S]*?)```/);
-        if (codeMatch) {
-          html = codeMatch[1];
-        }
-      }
-
-      const aiMsg: Message = {
-        id: (Date.now() + 1).toString(),
-        sender: 'ai',
-        text: text.replace(/```[\s\S]*?```/g, '').trim() || (type === 'code' ? "Here is the code you requested:" : text),
-        html: html,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        type: type
-      };
-
       setMessages(prev => [...prev, aiMsg]);
       speak(aiMsg.text);
     } catch (error) {
@@ -345,7 +513,7 @@ export default function App() {
       const errorMsg: Message = {
         id: (Date.now() + 1).toString(),
         sender: 'ai',
-        text: "I'm having trouble connecting to my brain right now. Please check your connection or try again later.",
+        text: "I'm having trouble processing your request. Please try again.",
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         type: 'text'
       };
@@ -562,6 +730,11 @@ export default function App() {
                           ? 'bg-indigo-600 text-white rounded-tr-none' 
                           : theme === 'dark' ? 'bg-slate-800 text-slate-100 rounded-tl-none border border-slate-700' : 'bg-slate-100 text-slate-800 rounded-tl-none'
                       }`}>
+                        {msg.image && (
+                          <div className="mb-3 rounded-xl overflow-hidden border border-white/20">
+                            <img src={msg.image} alt="Shared" className="w-full h-auto max-h-64 object-cover" referrerPolicy="no-referrer" />
+                          </div>
+                        )}
                         <p className="text-sm leading-relaxed whitespace-pre-wrap">{msg.text}</p>
                         {msg.html && <CodeBlock code={msg.html} />}
 
@@ -596,8 +769,38 @@ export default function App() {
 
           {/* Input Area */}
           <div className={`p-6 border-t ${theme === 'dark' ? 'bg-slate-800/50 border-slate-800' : 'bg-white border-slate-200'}`}>
+            {/* Image Preview */}
+            <AnimatePresence>
+              {selectedImage && (
+                <motion.div 
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: 10 }}
+                  className="mb-4 relative inline-block"
+                >
+                  <img src={selectedImage} alt="Preview" className="w-20 h-20 object-cover rounded-xl border-2 border-indigo-500" referrerPolicy="no-referrer" />
+                  <button 
+                    onClick={clearSelectedImage}
+                    className="absolute -top-2 -right-2 bg-red-500 text-white rounded-full p-1 shadow-md hover:bg-red-600 transition-colors"
+                  >
+                    <X size={12} />
+                  </button>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
             <div className="relative flex items-center gap-3">
-              <button className="p-3 text-slate-400 hover:text-indigo-600 transition-colors">
+              <input 
+                type="file" 
+                ref={fileInputRef} 
+                onChange={handleImageSelect} 
+                accept="image/*" 
+                className="hidden" 
+              />
+              <button 
+                onClick={() => fileInputRef.current?.click()}
+                className={`p-3 rounded-xl transition-colors ${selectedImage ? 'text-indigo-600 bg-indigo-50' : 'text-slate-400 hover:text-indigo-600'}`}
+              >
                 <FileUp size={20} />
               </button>
               <div className="flex-1 relative">
@@ -605,7 +808,7 @@ export default function App() {
                   value={inputValue}
                   onChange={(e) => setInputValue(e.target.value)}
                   onKeyPress={(e) => e.key === 'Enter' && sendMessage()}
-                  placeholder="Type your message here..."
+                  placeholder={selectedImage ? "Describe this image or ask a question..." : "Type your message here..."}
                   className={`w-full pl-6 pr-14 py-4 rounded-2xl outline-none focus:ring-2 focus:ring-indigo-500 transition-all ${
                     theme === 'dark' ? 'bg-slate-900 border-slate-700' : 'bg-slate-50 border-slate-200'
                   } border`}
@@ -650,6 +853,33 @@ export default function App() {
               </div>
 
               <div className="space-y-6">
+                <div className="bg-indigo-50 dark:bg-indigo-900/20 p-4 rounded-2xl border border-indigo-100 dark:border-indigo-800/50">
+                  <h3 className="text-xs font-bold text-indigo-600 dark:text-indigo-400 uppercase tracking-widest mb-3">Usage Limits</h3>
+                  <div className="space-y-3">
+                    <div className="flex justify-between items-center">
+                      <span className="text-sm text-slate-600 dark:text-slate-400">Image Generations</span>
+                      <span className="text-sm font-bold text-slate-900 dark:text-white">{currentUser?.imageGenCount || 0} / 3</span>
+                    </div>
+                    <div className="w-full bg-slate-200 dark:bg-slate-700 h-1.5 rounded-full overflow-hidden">
+                      <div 
+                        className="bg-indigo-600 h-full transition-all duration-500" 
+                        style={{ width: `${Math.min(((currentUser?.imageGenCount || 0) / 3) * 100, 100)}%` }}
+                      />
+                    </div>
+                    
+                    <div className="flex justify-between items-center mt-2">
+                      <span className="text-sm text-slate-600 dark:text-slate-400">Image Analysis</span>
+                      <span className="text-sm font-bold text-slate-900 dark:text-white">{currentUser?.imageAnalysisCount || 0} / 3</span>
+                    </div>
+                    <div className="w-full bg-slate-200 dark:bg-slate-700 h-1.5 rounded-full overflow-hidden">
+                      <div 
+                        className="bg-emerald-500 h-full transition-all duration-500" 
+                        style={{ width: `${Math.min(((currentUser?.imageAnalysisCount || 0) / 3) * 100, 100)}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
+
                 <div className="space-y-2">
                   <label className="text-sm font-semibold text-slate-500 uppercase tracking-wider">AI Display Name</label>
                   <input 

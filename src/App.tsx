@@ -341,10 +341,8 @@ export default function App() {
     clearSelectedImage();
     setIsTyping(true);
 
-    const isImageGen = currentInput.toLowerCase().includes('generate image') || 
-                      currentInput.toLowerCase().includes('create image') ||
-                      currentInput.toLowerCase().includes('tasveer banao') ||
-                      currentInput.toLowerCase().includes('image banao');
+    const isImageGen = /generate|create|draw|paint|make|banao|dikhao|sketch/i.test(currentInput) && 
+                      /image|picture|photo|pic|tasveer|art|illustration|portrait/i.test(currentInput);
 
     // Check limits
     if (isImageGen && currentUser && currentUser.imageGenCount >= 3) {
@@ -410,8 +408,8 @@ export default function App() {
         aiMsg = {
           id: (Date.now() + 1).toString(),
           sender: 'ai',
-          text: "Here is the image I generated for you:",
-          image: generatedImage,
+          text: generatedImage ? "Here is the image I generated for you:" : "I tried to generate an image but couldn't. Please try a different prompt.",
+          image: generatedImage || undefined,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           type: 'image'
         };
@@ -471,6 +469,8 @@ export default function App() {
             You are a highly advanced AI capable of vision, search, and coding.
             You have access to Google Search to provide accurate and up-to-date information. 
             You are multi-lingual and can understand and respond in any language requested (English, Urdu, Hindi, etc.).
+            If the user asks for an image, do NOT provide code (like SVG or Canvas). 
+            Instead, tell them you can generate images if they use words like 'generate', 'create', or 'draw'.
             Respond in the language the user is using (${language}). 
             If the user asks for code, provide it clearly. 
             IMPORTANT: Do NOT include any URLs or links (like YouTube, websites, etc.) in your response. 
@@ -693,6 +693,9 @@ export default function App() {
 
           {/* Quick Actions */}
           <div className={`px-6 py-3 flex gap-2 overflow-x-auto no-scrollbar border-b ${theme === 'dark' ? 'bg-slate-900/50 border-slate-800' : 'bg-slate-50/50 border-slate-200'}`}>
+            <button onClick={() => { setInputValue('Generate an image of a beautiful landscape'); sendMessage(); }} className="whitespace-nowrap px-4 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-full text-xs font-medium hover:border-indigo-500 transition-all flex items-center gap-2">
+              <ImageIcon size={12} /> Generate Image
+            </button>
             <button onClick={() => { setInputValue('What is 15 * 8?'); sendMessage(); }} className="whitespace-nowrap px-4 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-full text-xs font-medium hover:border-indigo-500 transition-all flex items-center gap-2">
               <Calculator size={12} /> Math
             </button>
